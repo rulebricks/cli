@@ -44,18 +44,14 @@ export const CLICKHOUSE_CATALOG_KEEP_FREE_BYTES = 21474836480;
 
 // Vector -> ClickHouse writes into the persistent decision_logs table.
 // Larger batches amortize parsing and part creation under sustained load;
-// the five-second flush still keeps quiet deployments responsive. The bounded
-// 4 GiB disk buffer gives transient ClickHouse restarts substantially more
-// headroom than the old 1 GiB cache buffer without allowing an outage to consume
-// unbounded node disk. when_full: drop_newest remains load-bearing: object
-// storage is the durable export, so ClickHouse must never backpressure the Kafka
-// source and stall that sink.
+// the five-second flush still keeps quiet deployments responsive. A bounded
+// memory buffer keeps the Kafka offset pending until both destinations write.
 // Internal tuning constants, deliberately NOT user-facing config.
 export const DECISION_LOG_CLICKHOUSE_SINK = {
   batchMaxBytes: 67108864,
   batchTimeoutSecs: 5,
   requestConcurrency: 2,
-  bufferMaxSize: 4294967296,
+  bufferMaxSize: 67108864,
 } as const;
 
 // In-cluster Prometheus sizing (always installed; the wizard only configures

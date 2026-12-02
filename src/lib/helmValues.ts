@@ -212,6 +212,10 @@ function generateVectorSinks(
 
   if (config.storage) {
     const storage = config.storage;
+    const archiveEncoding = {
+      codec: "json",
+      except_fields: ["request_fields", "response_fields", "search_record_id"],
+    };
     switch (config.storage.provider) {
       case "s3":
         sinks.decision_logs = {
@@ -229,7 +233,7 @@ function generateVectorSinks(
           // scans the archive, and zstd decodes 2-3x faster.
           filename_extension: "ndjson.zst",
           compression: "zstd",
-          encoding: { codec: "json" },
+          encoding: archiveEncoding,
           framing: { method: "newline_delimited" },
           batch: { ...DECISION_LOG_BATCH },
           acknowledgements: { enabled: true },
@@ -252,7 +256,7 @@ function generateVectorSinks(
           // (verified against the pinned Vector 0.57 source). ClickHouse globs
           // on compressed NDJSON object suffixes.
           compression: "zstd",
-          encoding: { codec: "json" },
+          encoding: archiveEncoding,
           framing: { method: "newline_delimited" },
           batch: { ...DECISION_LOG_BATCH },
           acknowledgements: { enabled: true },
@@ -284,7 +288,7 @@ function generateVectorSinks(
           // Must end in .zst - see the aws_s3 sink note above.
           filename_extension: "ndjson.zst",
           compression: "zstd",
-          encoding: { codec: "json" },
+          encoding: archiveEncoding,
           framing: { method: "newline_delimited" },
           batch: { ...DECISION_LOG_BATCH },
           acknowledgements: { enabled: true },
@@ -298,11 +302,8 @@ function generateVectorSinks(
     }
   }
 
-  // Persistent mode: best-effort dual-write into the direct decision_logs
-  // MergeTree table. The object-storage sink above remains the durable export;
-  // drop_newest on the bounded buffer guarantees a ClickHouse outage can never
-  // stall that archive path. Stateless mode omits this sink and queries the
-  // object-storage-backed decision_logs view instead.
+  // The Kafka source waits for both storage writes. During disk cleanup,
+  // Vector retries the insert and leaves the backlog in Kafka.
   if (isClickHousePersistenceEnabled(config)) {
     sinks.decision_logs_clickhouse = {
       type: "clickhouse",
@@ -327,11 +328,11 @@ function generateVectorSinks(
         concurrency: DECISION_LOG_CLICKHOUSE_SINK.requestConcurrency,
       },
       buffer: {
-        type: "disk",
+        type: "memory",
         max_size: DECISION_LOG_CLICKHOUSE_SINK.bufferMaxSize,
-        when_full: "drop_newest",
+        when_full: "block",
       },
-      acknowledgements: { enabled: false },
+      acknowledgements: { enabled: true },
     };
   }
 
@@ -2713,7 +2714,7 @@ export function buildHelmValues(
             // com.rulebricks.vector-consumers) so co-tenant deployments on a
             // shared Kafka cluster don't rebalance each other.
             group_id: "${KAFKA_CONSUMER_GROUP:-vector-consumers}",
-            auto_offset_reset: "latest",
+            auto_offset_reset: "earliest",
             // Full-fidelity single-item logs can approach the 64 MiB topic
             // cap. Start with 1 MiB per-partition prefetch, matching the chart;
             // librdkafka grows this for an individual larger message. Fetching
@@ -3484,7 +3485,14 @@ export function buildDeployValues(
 ): Record<string, unknown> {
   const generated = buildHelmValues(config, options);
   if (!existing) return generated;
-  const merged = mergeHelmValues(existing, generated);
+  let merged = mergeHelmValues(existing, generated);
+  // This group owns the offsets of writes awaiting delivery. Regenerating
+  // the default over an operator's group would restart from different offsets.
+  const groupPath = ["vector", "customConfig", "sources", "kafka", "group_id"];
+  const previousGroup = valueAtPath(existing, groupPath).value;
+  if (typeof previousGroup === "string" && previousGroup.trim()) {
+    merged = updatePath(merged, groupPath, 0, true, previousGroup);
+  }
   // Match buildHelmValues' default secret mode so an inline generation is
   // never immediately scrubbed back to refs.
   const secretMode = options.secretMode ?? "inline";
@@ -3725,6 +3733,7 @@ const CLI_OWNED_EXCLUSIVE_PATHS: readonly HelmValuePath[] = [
   ["rulebricks", "app", "logging", "kafkaSsl"],
   ["rulebricks", "app", "logging", "kafkaSasl"],
   ["vector", "customConfig", "sources", "kafka", "sasl"],
+  ["vector", "customConfig", "sources", "kafka", "auto_offset_reset"],
   ["kafkaBridge"],
 ];
 

@@ -263,15 +263,15 @@ test("ClickStack is the default in-cluster observability backend", () => {
   assert.equal(chSink.type, "clickhouse");
   assert.equal(chSink.table, "decision_logs");
   assert.equal(chSink.database, "rulebricks");
-  assert.equal(DECISION_LOG_CLICKHOUSE_SINK.bufferMaxSize, 4 * 1024 ** 3);
+  assert.equal(DECISION_LOG_CLICKHOUSE_SINK.bufferMaxSize, 64 * 1024 ** 2);
   assert.equal(
     chSink.buffer.max_size,
     DECISION_LOG_CLICKHOUSE_SINK.bufferMaxSize,
   );
-  assert.deepEqual(chSink.acknowledgements, { enabled: false });
-  // drop_newest is load-bearing: a ClickHouse outage or full disk must not
-  // backpressure Kafka and stall the durable object-storage export.
-  assert.equal(chSink.buffer.when_full, "drop_newest");
+  assert.deepEqual(chSink.acknowledgements, { enabled: true });
+  assert.equal(chSink.buffer.type, "memory");
+  assert.equal(chSink.buffer.when_full, "block");
+  assert.equal(values.vector.customConfig.sources.kafka.auto_offset_reset, "earliest");
   assert.ok(values.vector.customConfig.sinks.decision_logs);
   assert.equal(
     values.vector.env.some((entry: { name?: string }) => entry.name === "CLICKHOUSE_PASSWORD"),
@@ -894,7 +894,7 @@ test("Valkey Admin ingress emits public hostname and BasicAuth users", () => {
   assert.deepEqual(valkeyAdmin.ingress.allowedIPs, ["203.0.113.0/24"]);
 });
 
-test("ClickHouse bootstrap uses a reset-gated object-storage default", (t) => {
+test("ClickHouse keeps recent logs and their indexes on the size-bounded PVC", (t) => {
   const candidates = [
     process.env.RULEBRICKS_CHART_DIR,
     path.resolve(process.cwd(), "../private/helm"),
@@ -937,10 +937,9 @@ test("ClickHouse bootstrap uses a reset-gated object-storage default", (t) => {
   assert.match(defaults, /CREATE TABLE IF NOT EXISTS rulebricks\.decision_logs/);
   assert.doesNotMatch(defaults, /decision_logs_recent/);
   assert.match(defaults, /PARTITION BY toYYYYMMDD\(timestamp\)/);
-  assert.match(defaults, /storage_policy\s*=\s*'object_storage'/);
-  assert.match(defaults, /<merge_tree>[\s\S]*<storage_policy>object_storage<\/storage_policy>/);
+  assert.doesNotMatch(defaults, /storage_policy\s*=\s*'object_storage'/);
   assert.doesNotMatch(defaults, /TTL toDateTime\(timestamp\)/);
-  assert.doesNotMatch(defaults, /min_free_disk_ratio_to_perform_insert/);
+  assert.match(defaults, /min_free_disk_ratio_to_perform_insert\s*=\s*0\.2/);
   // Correlation columns are part of the single table and normalized by Vector.
   assert.match(defaults, /path_trace Nullable\(String\)/);
   assert.match(defaults, /\.path_trace = to_string\(\.path_trace\) \?\? null/);
@@ -1021,6 +1020,29 @@ test("BYO observability can explicitly keep persistent decision logs", () => {
     ),
     true,
   );
+});
+
+test("upgrading the decision-log writer replaces its discard policy and keeps the Kafka group", () => {
+  const config = cloneFixture("aws-tracing-elastic");
+  config.clickhouse = { persistence: { enabled: true, size: "175Gi" } };
+  const existing = buildHelmValues(config) as Record<string, any>;
+  const source = existing.vector.customConfig.sources.kafka;
+  source.auto_offset_reset = "latest";
+  source.group_id = "existing-log-readers";
+  const sink = existing.vector.customConfig.sinks.decision_logs_clickhouse;
+  sink.acknowledgements = { enabled: false };
+  sink.buffer = { type: "disk", max_size: 4 * 1024 ** 3, when_full: "drop_newest" };
+
+  const values = buildDeployValues(existing, config) as Record<string, any>;
+  const pipeline = values.vector.customConfig;
+  assert.equal(pipeline.sources.kafka.group_id, "existing-log-readers");
+  assert.equal(pipeline.sources.kafka.auto_offset_reset, "earliest");
+  assert.deepEqual(pipeline.sinks.decision_logs_clickhouse.acknowledgements, { enabled: true });
+  assert.deepEqual(pipeline.sinks.decision_logs_clickhouse.buffer, {
+    type: "memory",
+    max_size: 64 * 1024 ** 2,
+    when_full: "block",
+  });
 });
 
 test("persistent-to-stateless reconciliation removes only the owned ClickHouse sink", () => {
@@ -1821,9 +1843,11 @@ test("decision_logs sink writes zstd NDJSON (never parquet) for every cloud", ()
     const sink = vectorSinks(matrix.find((c) => c.name === name)!.config)
       .decision_logs;
     assert.ok(sink, `${name}: expected a decision_logs sink`);
-    const encoding = sink.encoding as { codec?: string } | undefined;
+    const encoding = sink.encoding as { codec?: string; except_fields?: string[] } | undefined;
     const framing = sink.framing as { method?: string } | undefined;
     assert.equal(encoding?.codec, "json", `${name}: encoding.codec`);
+    assert.deepEqual(encoding?.except_fields, ["request_fields", "response_fields", "search_record_id"],
+      `${name}: archive keeps original records without duplicating the local search index`);
     assert.equal(
       framing?.method,
       "newline_delimited",
