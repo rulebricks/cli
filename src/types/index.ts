@@ -574,7 +574,7 @@ const TracingConfigSchema = z
         token: z.string().optional(),
         apiKey: z.string().optional(),
         headerValue: z.string().optional(),
-        headers: z.record(z.string()).optional(),
+        headers: z.record(z.string(), z.string()).optional(),
         tlsInsecureSkipVerify: z.boolean().optional(),
       })
       .optional(),
@@ -682,7 +682,7 @@ const AppLogsConfigSchema = z
     loki: z
       .object({
         endpoint: z.string().url().optional(),
-        labels: z.record(z.string()).optional(),
+        labels: z.record(z.string(), z.string()).optional(),
       })
       .optional(),
     generic: z
@@ -895,8 +895,8 @@ export const DeploymentConfigSchema = z.object({
         azure: z
           .object({
             communicationServiceId: z.string().min(1),
-            entraApplicationId: z.string().uuid(),
-            tenantId: z.string().uuid().optional(),
+            entraApplicationId: z.guid(),
+            tenantId: z.guid().optional(),
           })
           .optional(),
         // ACS API-key mode: the connection string feeds the in-cluster
