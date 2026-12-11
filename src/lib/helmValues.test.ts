@@ -622,6 +622,23 @@ test("configure wizard hydrates ClickHouse persistence and cache size", () => {
   assert.equal(state.clickHouseStorageSize, "90Gi");
 });
 
+test("saved Azure SMTP configs accept GUIDs without UUID version or variant bits", () => {
+  const config = cloneFixture("aws-self-hosted-minimal");
+  config.smtp.azure = {
+    communicationServiceId:
+      "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Communication/communicationServices/mail",
+    entraApplicationId: "11111111-1111-1111-1111-111111111111",
+    tenantId: "22222222-2222-2222-2222-222222222222",
+  };
+  assert.deepEqual(
+    DeploymentConfigSchema.parse(config).smtp.azure,
+    config.smtp.azure,
+  );
+
+  config.smtp.azure.entraApplicationId = "invalid";
+  assert.equal(DeploymentConfigSchema.safeParse(config).success, false);
+});
+
 test("deployment schema normalizes mutually exclusive SMTP and disabled SSO", () => {
   const config = cloneFixture("aws-all-features");
   config.smtp.azure = {

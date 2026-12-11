@@ -52,7 +52,7 @@
     "ora": "^8.0.1",
     "react": "^19.2.4",
     "yaml": "^2.4.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
@@ -69,5 +69,14 @@
     "templates",
     "benchmarks",
     "schema"
-  ]
+  ],
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1",
+      "unzipper": "^0.12.5",
+      "archiver-utils": {
+        "glob": "^14.0.6"
+      }
+    }
+  }
 }
