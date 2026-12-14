@@ -10,35 +10,35 @@ export const BUNDLED_IMAGE_MANIFEST: {
   "images": [
     {
       "name": "clickhouse-server",
-      "tag": "26.6.1-debian13"
+      "tag": "26.10.11-debian13"
     },
     {
       "name": "valkey",
-      "tag": "9.1.0-debian13"
+      "tag": "9.2.2-debian13"
     },
     {
       "name": "redis-exporter",
-      "tag": "1.87.0-debian13"
+      "tag": "1.100.0-debian13"
     },
     {
       "name": "kafka-exporter",
-      "tag": "1.9.0-debian13"
+      "tag": "1.12.0-debian13"
     },
     {
       "name": "opentelemetry-collector",
-      "tag": "0.156.0-debian13-contrib"
+      "tag": "0.167.0-debian13-contrib"
     },
     {
       "name": "strimzi-operator",
-      "tag": "1.1.0-debian13"
+      "tag": "1.3.1-debian13"
     },
     {
       "name": "strimzi-kafka",
-      "tag": "1.1.0-debian13-kafka-4.2.1"
+      "tag": "1.3.1-debian13-kafka-4.2.2"
     },
     {
       "name": "strimzi-kafka-bridge",
-      "tag": "1.0.0-debian13"
+      "tag": "1.2.1-debian13"
     },
     {
       "name": "kaniko-executor",
@@ -46,131 +46,141 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "buildah",
-      "tag": "1.1.0"
+      "tag": "1.3.1"
     },
     {
       "name": "maven-builder",
-      "tag": "1.1.0"
+      "tag": "1.3.1"
     },
     {
       "name": "prometheus",
-      "tag": "3.13.1-debian13"
+      "tag": "3.16.0-debian13"
     },
     {
       "name": "grafana",
-      "tag": "13.1.0-debian13"
+      "tag": "13.4.0-debian13"
     },
     {
       "name": "node-exporter",
-      "tag": "1.12.1-debian13"
+      "tag": "1.13.1-debian13"
     },
     {
       "name": "kube-state-metrics",
-      "tag": "2.19.1-debian13"
+      "tag": "2.21.0-debian13"
     },
     {
       "name": "prometheus-config-reloader",
-      "tag": "0.92.1-debian13"
+      "tag": "0.95.2-debian13"
     },
     {
       "name": "kube-webhook-certgen",
-      "tag": "1.8.4-debian13"
+      "tag": "1.11.2-debian13"
     },
     {
       "name": "k8s-sidecar",
-      "tag": "2.8.1-debian13"
+      "tag": "2.14.3-debian13"
     },
     {
       "name": "prometheus-operator",
-      "tag": "0.92.1-debian13"
+      "tag": "0.95.2-debian13"
     },
     {
       "name": "alertmanager",
-      "tag": "0.33.1-debian13"
+      "tag": "0.35.1-debian13"
     },
     {
       "name": "traefik",
-      "tag": "3.7.6-debian13"
+      "tag": "3.8.2-debian13"
     },
     {
       "name": "keda",
-      "tag": "2.20.1-debian13"
+      "tag": "2.21.1-debian13"
     },
     {
       "name": "keda-metrics-apiserver",
-      "tag": "2.20.1-debian13"
+      "tag": "2.21.1-debian13"
     },
     {
       "name": "keda-admission-webhooks",
-      "tag": "2.20.1-debian13"
+      "tag": "2.21.1-debian13"
     },
     {
       "name": "cert-manager-controller",
-      "tag": "1.21.0-debian13"
+      "tag": "1.21.3-debian13"
     },
     {
       "name": "cert-manager-webhook",
-      "tag": "1.21.0-debian13"
+      "tag": "1.21.3-debian13"
     },
     {
       "name": "cert-manager-cainjector",
-      "tag": "1.21.0-debian13"
+      "tag": "1.21.3-debian13"
     },
     {
       "name": "cert-manager-startupapicheck",
-      "tag": "1.21.0-debian13"
+      "tag": "1.21.3-debian13"
     },
     {
       "name": "cert-manager-acmesolver",
-      "tag": "1.21.0-debian13"
+      "tag": "1.21.3-debian13"
     },
     {
       "name": "vector",
-      "tag": "0.57.0-debian13"
+      "tag": "0.62.0-debian13"
     },
     {
       "name": "external-dns",
-      "tag": "0.21.0-debian13"
+      "tag": "0.24.0-debian13"
     },
     {
       "name": "external-secrets",
-      "tag": "2.8.0-debian13"
+      "tag": "2.15.0-debian13"
     },
     {
       "name": "cluster-autoscaler",
-      "tag": "1.35.1-debian13"
+      "tag": "1.34.6-debian13"
+    },
+    {
+      "name": "cluster-autoscaler-1.35",
+      "tag": "1.35.3-debian13",
+      "target": "rulebricks/cluster-autoscaler"
+    },
+    {
+      "name": "cluster-autoscaler-1.36",
+      "tag": "1.36.2-debian13",
+      "target": "rulebricks/cluster-autoscaler"
     },
     {
       "name": "thanos",
-      "tag": "0.42.2-debian13"
+      "tag": "0.42.5-debian13"
     },
     {
       "name": "kube-rbac-proxy",
-      "tag": "0.22.1-debian13"
+      "tag": "0.23.1-debian13"
     },
     {
       "name": "prometheus-operator-admission-webhook",
-      "tag": "0.92.1-debian13"
+      "tag": "0.95.2-debian13"
     },
     {
       "name": "kubectl",
-      "tag": "1.36.2-debian13"
+      "tag": "1.35.12-debian13"
     },
     {
       "name": "bats",
-      "tag": "1.13.0-debian13"
+      "tag": "1.14.0-debian13"
     },
     {
       "name": "curl",
-      "tag": "8.21.0-alpine"
+      "tag": "8.23.0-alpine"
     },
     {
       "name": "grafana-image-renderer",
-      "tag": "5.10.1-debian13"
+      "tag": "5.12.14-debian13"
     },
     {
       "name": "haproxy",
-      "tag": "3.4.2-debian13"
+      "tag": "3.5.0-debian13"
     },
     {
       "name": "windows-exporter",
@@ -188,7 +198,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "postgres17",
-      "tag": "17-debian13",
+      "tag": "17.12-debian13",
       "target": "rulebricks/postgres"
     },
     {
@@ -197,20 +207,24 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "pause",
-      "tag": "3.9"
+      "tag": "3.10.2"
     },
     {
       "name": "node24",
-      "tag": "24-alpine-r1",
+      "tag": "24-alpine-r3",
       "target": "rulebricks/node"
     },
     {
+      "name": "filament-python",
+      "tag": "1.0.1"
+    },
+    {
       "name": "rclone",
-      "tag": "1.74.4"
+      "tag": "1.76.1"
     },
     {
       "name": "kafka-proxy",
-      "tag": "0.4.3-r1"
+      "tag": "0.4.3-r3"
     },
     {
       "name": "valkey-admin",
@@ -218,7 +232,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "serverless-redis-http",
-      "tag": "0.0.10-r1"
+      "tag": "0.0.10-r5"
     },
     {
       "name": "smtp-acs-bridge",
@@ -226,51 +240,51 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "hyperdx",
-      "tag": "2.31.0"
+      "tag": "2.33.0"
     },
     {
       "name": "clickstack-otel-collector",
-      "tag": "2.31.0-r1"
+      "tag": "2.33.0-r7"
     },
     {
       "name": "ferretdb",
-      "tag": "2.7.0-r1"
+      "tag": "2.7.0-r3"
     },
     {
       "name": "postgres-documentdb",
-      "tag": "17-0.107.0-ferretdb-2.7.0-r1"
+      "tag": "17-0.107.0-ferretdb-2.7.0-r2"
     },
     {
       "name": "supabase-postgres",
-      "tag": "17.6.1.142"
+      "tag": "17.12.0.006"
     },
     {
       "name": "supabase-studio",
-      "tag": "2026.07.20-sha-74a0848-r1"
+      "tag": "2026.12.07-sha-9140cc7-r1"
     },
     {
       "name": "supabase-gotrue",
-      "tag": "v2.193.1-r1"
+      "tag": "v2.194.0-r3"
     },
     {
       "name": "supabase-postgrest",
-      "tag": "v14.14"
+      "tag": "v14.18"
     },
     {
       "name": "supabase-realtime",
-      "tag": "v2.117.0-r1"
+      "tag": "v2.121.3-r2"
     },
     {
       "name": "supabase-postgres-meta",
-      "tag": "v0.96.6-r1"
+      "tag": "v0.96.9-r1"
     },
     {
       "name": "supabase-kong",
-      "tag": "3.9.3-debian13"
+      "tag": "3.9.5-debian13"
     },
     {
       "name": "curljq",
-      "tag": "1.0.1"
+      "tag": "1.0.2"
     }
   ]
 };

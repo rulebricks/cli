@@ -150,13 +150,12 @@ export interface WizardState {
   // Features - Monitoring (Prometheus). In-cluster Prometheus is always
   // installed; this toggle only controls exporting metrics via remote_write.
   clickStackEnabled: boolean;
-  // Standalone persistent-mode object cache PVC.
+  // Preserve the legacy cache size for customers still running older charts.
   clickHouseStorageSize: string;
-  // Original StatefulSet claim retained for catalog and object metadata.
+  // The original StatefulSet claim also holds recent logs on chart 0.3.94+.
   clickHouseMetadataStorageSize: string;
   // Config-file escape hatch: when ClickStack is off, keep ClickHouse
-  // persistent. Native MergeTree parts live in object storage; false keeps the
-  // raw-archive query mode.
+  // persistent. False keeps the raw-archive query mode.
   clickHousePersistenceEnabled: boolean;
   metricsExportEnabled: boolean;
   prometheusMonitoringDestination: MonitoringDestination | null;

@@ -57,6 +57,16 @@ export async function getKubectlVersion(): Promise<string> {
   return info.clientVersion.gitVersion;
 }
 
+/** Read the API server version, which may differ from the local kubectl. */
+export async function getKubernetesServerVersion(): Promise<string> {
+  const { stdout } = await execa("kubectl", ["get", "--raw=/version"], {
+    timeout: 15000,
+  });
+  const info = JSON.parse(stdout) as { gitVersion?: string };
+  if (!info.gitVersion) throw new Error("Kubernetes did not report a server version.");
+  return info.gitVersion;
+}
+
 /**
  * Checks if the cluster is accessible
  */

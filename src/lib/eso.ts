@@ -8,10 +8,9 @@
 //                               cloud secrets manager, reconciling known
 //                               CLI-owned keys while preserving unknown
 //                               customer-managed keys.
-//   2. ensureEsoOperator      - install a namespace-scoped ESO when none is
-//                               serving (or when a prior destroy stranded
-//                               failurePolicy:Fail webhooks); respect a
-//                               live platform-managed ESO.
+//   2. ensureEsoOperator      - reconcile the CLI's scoped Helm release with
+//                               the selected chart manifest. Respect an
+//                               independently managed platform operator.
 //   3. applyEsoManifests      - ServiceAccount + SecretStore + one
 //                               ExternalSecret per Secret. Targets reuse
 //                               deploymentSecretNames(), so every secretRef
@@ -35,6 +34,7 @@ import * as yaml from "yaml";
 import {
   DeploymentConfig,
   getNamespace,
+  getReleaseName,
 } from "../types/index.js";
 import {
   buildDeploymentSecrets,
@@ -57,9 +57,10 @@ import {
   ESO_CONTROLLER_SERVICE_ACCOUNT,
 } from "./workloadIdentity.js";
 import { isKubernetesForbiddenError } from "./cloudErrors.js";
+import type { ImageCatalog } from "./imageCatalog.js";
+import { compareVersions } from "./versions.js";
+import { getHelmVersion } from "./helm.js";
 
-// Pinned to the chart's external-secrets dependency version (Chart.yaml).
-const ESO_CHART_VERSION = "2.7.0";
 const ESO_HELM_REPO = "https://charts.external-secrets.io";
 /** Helm release name for the CLI-managed namespaced ESO operator. */
 export const ESO_RELEASE_NAME = "rulebricks-external-secrets";
@@ -564,87 +565,267 @@ export async function cleanupCliEsoClusterLeftovers(
   return removed;
 }
 
-async function installCliEsoOperator(namespace: string): Promise<void> {
-  try {
-    await execa("helm", [
-      "upgrade",
-      "--install",
-      ESO_RELEASE_NAME,
-      "external-secrets",
-      "--repo",
-      ESO_HELM_REPO,
-      "--version",
-      ESO_CHART_VERSION,
-      "--namespace",
+interface EsoSettings {
+  scopedRBAC?: boolean;
+  installCRDs?: boolean;
+  processClusterExternalSecret?: boolean;
+  processClusterStore?: boolean;
+  global?: { repository?: string; imagePullSecrets?: { name: string }[] };
+  image?: { tag?: string; flavour?: string };
+  webhook?: { image?: { tag?: string; flavour?: string } };
+  certController?: { image?: { tag?: string; flavour?: string } };
+}
+
+interface EsoRelease {
+  chart: string;
+  status: string;
+  values: EsoSettings;
+}
+
+function operatorPullSecretName(name: string) {
+  return `${getReleaseName(name)}-regcred`.slice(0, 63).replace(/-$/, "");
+}
+
+export function planEsoOperator(
+  config: Pick<DeploymentConfig, "name" | "imageRegistry">,
+  images: ImageCatalog,
+  release?: EsoRelease,
+) {
+  const image = images.image("external-secrets", config.imageRegistry);
+  // The standalone ESO chart and DHI use the same upstream version. Refuse
+  // unfamiliar tag formats instead of silently falling back to a GHCR image.
+  const version = /^(\d+\.\d+\.\d+)-debian\d+(?:-r\d+)?$/.exec(image.tag)?.[1];
+  if (!version || images.source === "bundled") {
+    throw new Error(
+      "Cannot verify the hardened External Secrets version from the selected chart manifest.",
+    );
+  }
+  const repository = `${image.registry}/${image.repository}`;
+  const digest = images.digests()["external-secrets"];
+  if (digest && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
+    throw new Error("Invalid External Secrets image digest in chart manifest.");
+  }
+  const tag = digest ? `${image.tag}@${digest}` : image.tag;
+  const current = release?.values;
+  const pullSecret =
+    image.registry === "docker.io"
+      ? operatorPullSecretName(config.name)
+      : undefined;
+  const secrets = current?.global?.imagePullSecrets ?? [];
+  const hasSecret = !pullSecret || secrets.some((s) => s.name === pullSecret);
+  if (release) {
+    const previous = /^external-secrets-(\d+\.\d+\.\d+)$/.exec(
+      release.chart,
+    )?.[1];
+    // Existing CLI installations have all four flags, including releases
+    // created before the operator was part of the image catalog.
+    if (
+      !previous ||
+      current?.scopedRBAC !== true ||
+      current.installCRDs !== true ||
+      current.processClusterExternalSecret !== false ||
+      current.processClusterStore !== false
+    ) {
+      throw new Error(
+        `Cannot verify CLI ownership of ${ESO_RELEASE_NAME}. Review the operator with your cluster administrator.`,
+      );
+    }
+    if (release.status !== "deployed") {
+      throw new Error(
+        `External Secrets is ${release.status}. Resolve the Helm release before upgrading.`,
+      );
+    }
+    if (compareVersions(previous, version) > 0) {
+      throw new Error(
+        `Refusing to downgrade External Secrets from ${previous} to ${version}.`,
+      );
+    }
+    if (
+      previous === version &&
+      current.global?.repository === repository &&
+      hasSecret &&
+      [
+        current.image,
+        current.webhook?.image,
+        current.certController?.image,
+      ].every((i) => i?.tag === tag && !i.flavour)
+    ) {
+      return undefined;
+    }
+  }
+  const pin = { tag, flavour: "" };
+  return {
+    version,
+    pullSecret,
+    values: {
+      installCRDs: true,
+      scopedRBAC: true,
+      processClusterExternalSecret: false,
+      processClusterStore: false,
+      global: {
+        repository,
+        ...(pullSecret && !hasSecret
+          ? { imagePullSecrets: [...secrets, { name: pullSecret }] }
+          : {}),
+      },
+      image: pin,
+      webhook: { image: pin },
+      certController: { image: pin },
+    },
+  };
+}
+
+// ESO starts before the stack. Create only the missing Docker Hub credential,
+// using the stack's Helm ownership so the stack takes over its normal lifecycle.
+async function bootstrapPullSecret(config: DeploymentConfig, name: string) {
+  const namespace = getNamespace(config.name);
+  const { stdout } = await execa("kubectl", [
+    "get",
+    "secret",
+    name,
+    "-n",
+    namespace,
+    "--ignore-not-found",
+    "-o",
+    "name",
+  ]);
+  if (stdout) return;
+  const auth = Buffer.from(`rulebricks:dckr_pat_${config.licenseKey}`).toString(
+    "base64",
+  );
+  const secret = {
+    apiVersion: "v1",
+    kind: "Secret",
+    type: "kubernetes.io/dockerconfigjson",
+    metadata: {
+      name,
       namespace,
-      "--create-namespace",
-      "--set",
-      "installCRDs=true",
-      "--set",
-      "scopedRBAC=true",
-      "--set",
-      "processClusterExternalSecret=false",
-      "--set",
-      "processClusterStore=false",
-      "--wait",
-      "--timeout",
-      "5m",
+      labels: { "app.kubernetes.io/managed-by": "Helm" },
+      annotations: {
+        "meta.helm.sh/release-name": getReleaseName(config.name),
+        "meta.helm.sh/release-namespace": namespace,
+      },
+    },
+    stringData: {
+      ".dockerconfigjson": JSON.stringify({
+        auths: { "index.docker.io": { auth } },
+      }),
+    },
+  };
+  await execa("kubectl", ["create", "-f", "-"], {
+    input: JSON.stringify(secret),
+  }).catch(() => {
+    throw new Error(
+      `Unable to create the image pull secret ${name} for External Secrets in ${namespace}.`,
+    );
+  });
+}
+
+/** Reconcile only the named CLI release. A platform operator is never adopted. */
+export async function ensureEsoOperator(
+  config: DeploymentConfig,
+  images: ImageCatalog,
+  dryRun = false,
+): Promise<{ installed: boolean; message?: string }> {
+  const namespace = getNamespace(config.name);
+  const helm4 = /^v?4\./.test(await getHelmVersion());
+  const { stdout } = await execa("helm", [
+    "list",
+    ...(helm4 ? [] : ["--all"]),
+    "-n",
+    namespace,
+    "--filter",
+    `^${ESO_RELEASE_NAME}$`,
+    "-o",
+    "json",
+  ]);
+  const [existing] = JSON.parse(stdout) as Omit<EsoRelease, "values">[];
+  let release: EsoRelease | undefined;
+  if (existing) {
+    const values = await execa("helm", [
+      "get",
+      "values",
+      ESO_RELEASE_NAME,
+      "-n",
+      namespace,
+      "-o",
+      "json",
     ]);
+    release = { ...existing, values: JSON.parse(values.stdout) };
+  } else if (
+    (await cliEsoWebhookServiceExists(namespace)) ||
+    ((await esoCrdsPresent()) && (await esoControllerReadySomewhere()))
+  ) {
+    return {
+      installed: false,
+      message:
+        "External Secrets is managed separately. Its version will be left unchanged.",
+    };
+  }
+
+  const plan = planEsoOperator(config, images, release);
+  if (!plan) {
+    // Recover a missing credential without restarting a healthy operator.
+    if (
+      !dryRun &&
+      images.image("external-secrets", config.imageRegistry).registry ===
+        "docker.io"
+    ) {
+      await bootstrapPullSecret(config, operatorPullSecretName(config.name));
+    }
+    return { installed: false };
+  }
+  if (!dryRun) {
+    if (plan.pullSecret) await bootstrapPullSecret(config, plan.pullSecret);
+    if (!release) await cleanupCliEsoClusterLeftovers(namespace);
+  }
+  // Preserve operator-specific user overrides while inheriting the new
+  // chart defaults. An upgrade must never install over a vanished release.
+  const args = [
+    release ? "upgrade" : "install",
+    ESO_RELEASE_NAME,
+    "external-secrets",
+    "--repo",
+    ESO_HELM_REPO,
+    "--version",
+    plan.version,
+    "--namespace",
+    namespace,
+    ...(release ? ["--reset-then-reuse-values"] : []),
+    ...(helm4 ? ["--server-side=false"] : []),
+    ...(dryRun
+      ? ["--dry-run=server", "--hide-secret"]
+      : [
+          "--wait",
+          "--timeout",
+          "5m",
+          ...(release ? [helm4 ? "--rollback-on-failure" : "--atomic"] : []),
+        ]),
+    "--values",
+    "-",
+  ];
+  try {
+    await execa("helm", args, {
+      input: JSON.stringify(plan.values),
+      timeout: 660000,
+    });
   } catch (error) {
     const detail =
       error && typeof error === "object" && "stderr" in error
-        ? String((error as { stderr?: string }).stderr ?? "")
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    if (isKubernetesForbiddenError(detail)) {
-      throw new Error(
-        [
-          "Installing the External Secrets Operator needs cluster-level access (it creates CRDs), which this kubeconfig does not have.",
-          "Ask your platform team to install it, then rerun the deploy:",
-          `  helm upgrade --install ${ESO_RELEASE_NAME} external-secrets --repo ${ESO_HELM_REPO} --version ${ESO_CHART_VERSION} --namespace ${namespace} --create-namespace --set installCRDs=true`,
-          "An ESO already running on the cluster also works; its CRDs are detected and reused.",
-        ].join("\n"),
-      );
-    }
+        ? String(error.stderr)
+        : "";
     throw new Error(
-      `Failed to install the External Secrets Operator (release ${ESO_RELEASE_NAME}): ${error instanceof Error ? error.message : String(error)}`,
+      isKubernetesForbiddenError(detail)
+        ? "Updating External Secrets requires cluster-level access to its CRDs and admission webhooks."
+        : `Could not ${dryRun ? "preview" : "apply"} External Secrets ${plan.version} in ${namespace}. ${detail.slice(-600)}`,
     );
   }
+  return {
+    installed: !dryRun && !release,
+    message: `External Secrets ${release ? "upgrade" : "install"} to ${plan.version} uses ${plan.values.global.repository}:${plan.values.image.tag}. This separate release is retained on stack rollback.`,
+  };
 }
 
-/**
- * Ensure an External Secrets Operator serves this deployment's namespace.
- * Reuses a live platform-managed (or already-installed) ESO; otherwise
- * installs a namespace-scoped operator from the upstream chart, pinned to
- * the same version the Rulebricks chart's optional dependency uses.
- *
- * CRDs alone are not enough: a prior destroy can leave CRDs + cluster-scoped
- * webhooks while the webhook Service is gone. In that case we strip the dead
- * webhooks and reinstall so SecretStore applies are not rejected with
- * failurePolicy: Fail against a missing Service.
- */
-export async function ensureEsoOperator(
-  namespace: string,
-): Promise<{ installed: boolean }> {
-  if (await cliEsoWebhookServiceExists(namespace)) {
-    return { installed: false };
-  }
-
-  if (await esoCrdsPresent()) {
-    if (await esoControllerReadySomewhere()) {
-      // Live operator elsewhere (platform / another namespace). Drop any dead
-      // webhooks that still target this namespace so applies aren't blocked.
-      await cleanupCliEsoClusterLeftovers(namespace);
-      return { installed: false };
-    }
-    // CRDs without a ready controller: typical post-destroy residue.
-    await cleanupCliEsoClusterLeftovers(namespace);
-  }
-
-  await installCliEsoOperator(namespace);
-  return { installed: true };
-}
 
 const SECRET_STORE_NAME = "rulebricks-secrets";
 
@@ -1068,7 +1249,7 @@ export async function waitForExternalSecrets(
  */
 export async function setupExternalSecrets(
   config: DeploymentConfig,
-  options: { overwriteSecrets: boolean },
+  options: { overwriteSecrets: boolean; images: ImageCatalog },
 ): Promise<{ seeded: SeedSummary; operatorInstalled: boolean }> {
   const namespace = getNamespace(config.name);
   const detachedRemoteKeys =
@@ -1079,7 +1260,7 @@ export async function setupExternalSecrets(
   seeded.retained = [
     ...new Set([...seeded.retained, ...detachedRemoteKeys]),
   ];
-  const { installed } = await ensureEsoOperator(namespace);
+  const { installed } = await ensureEsoOperator(config, options.images);
   await applyEsoManifests(config);
   // ExternalSecrets refresh hourly and Ready=True may describe their previous
   // generation. Always trigger and observe a fresh provider read so a provider

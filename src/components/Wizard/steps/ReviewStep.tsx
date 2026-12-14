@@ -102,7 +102,6 @@ export function ReviewStep({
     state.clickStackEnabled || state.clickHousePersistenceEnabled;
   const clickHouseStorageGi =
     Number.parseInt(state.clickHouseMetadataStorageSize || "0", 10) +
-    Number.parseInt(state.clickHouseStorageSize || "0", 10) +
     (state.clickStackEnabled ? 10 : 0);
   const usesInClusterPostgres =
     state.databaseType === 'self-hosted' && state.postgresMode !== 'external';
@@ -389,13 +388,13 @@ export function ReviewStep({
           <>
             <ConfigRow
               label="Storage"
-              value={`ClickHouse catalog ${state.clickHouseMetadataStorageSize}, cache ${state.clickHouseStorageSize}${
+              value={`ClickHouse data ${state.clickHouseMetadataStorageSize}${
                 state.clickStackEnabled ? ", HyperDX metadata 10Gi" : ""
               } (${clickHouseStorageGi} Gi requested)`}
             />
             <ConfigRow
               label="Decision logs"
-              value="Object-backed ClickHouse with bounded local cache"
+              value="Recent logs on the ClickHouse volume, raw archive in object storage"
             />
           </>
         ) : (

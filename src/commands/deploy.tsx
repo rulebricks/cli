@@ -759,6 +759,7 @@ function DeployCommandInner({
           },
           setupExternalSecrets: async () => {
             const { seeded } = await setupExternalSecrets(cfg, {
+              images: imageCatalog,
               overwriteSecrets: syncSecrets,
             });
             const secretWarnings: string[] = [];

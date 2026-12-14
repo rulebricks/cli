@@ -39,6 +39,7 @@ import {
   bundledImageCatalog,
   resolveImageCatalog,
 } from "./imageCatalog.js";
+import { getKubernetesServerVersion } from "./kubernetes.js";
 import { AZURE_POSTGRES_CA_BUNDLE } from "./azurePostgresCa.js";
 import { createHmac } from "crypto";
 import fs from "fs/promises";
@@ -852,7 +853,7 @@ function isClickStackEnabled(config: DeploymentConfig): boolean {
 function isClickHousePersistenceEnabled(config: DeploymentConfig): boolean {
   // ClickStack telemetry lives in ClickHouse and therefore always forces a PVC.
   // Without ClickStack, config-file users can explicitly retain the persistent
-  // native object-backed cache; absent/false keeps raw-archive query mode.
+  // data volume. Absent or false keeps raw-archive query mode.
   return (
     isClickStackEnabled(config) ||
     config.clickhouse?.persistence?.enabled === true
@@ -2436,9 +2437,8 @@ export function buildHelmValues(
             requests: { cpu: "500m", memory: "2Gi" },
             limits: { cpu: "2", memory: "6Gi" },
           },
-      // ClickHouse reads raw archives in stateless mode and reads/writes native
-      // MergeTree objects in persistent mode. Keep the storage identity on its
-      // own ServiceAccount for every cloud.
+      // Both storage modes need access to raw archives. Keep this identity
+      // on its own ServiceAccount for every cloud.
       serviceAccount: generateClickHouseServiceAccount(config),
       ...(config.storage?.provider === "azure-blob" &&
       config.storage.cloudAuthMode !== "secret" &&
@@ -2495,7 +2495,7 @@ export function buildHelmValues(
         },
       },
       service: {
-        type: "LoadBalancer",
+        spec: { type: "LoadBalancer" },
         // Azure's L4 load balancer severs idle TCP flows after 4 minutes by
         // default - below the 300s execution deadline (a request awaiting its
         // response moves no bytes). 10 minutes clears it; AWS NLB (350s
@@ -3483,9 +3483,30 @@ export function buildDeployValues(
   config: DeploymentConfig,
   options: GenerateOptions = {},
 ): Record<string, unknown> {
-  const generated = buildHelmValues(config, options);
+  // Upgrade does not provision AWS Pod Identity. Preserve a previous
+  // deploy's decision to disable the autoscaler until identity is rechecked.
+  const keepDisabled =
+    existing && config.infrastructure.provider === "aws" &&
+    options.clusterAutoscalerIdentityMissing === undefined &&
+    valueAtPath(existing, ["cluster-autoscaler", "enabled"]).value === false;
+  const generated = buildHelmValues(
+    config,
+    keepDisabled ? { ...options, clusterAutoscalerIdentityMissing: true } : options,
+  );
   if (!existing) return generated;
-  let merged = mergeHelmValues(existing, generated);
+  let merged = mergeHelmValues(migrateTraefikTls(existing), generated);
+  // An explicit spec.type in saved values is an operator override.
+  const serviceTypePath = ["traefik", "service", "spec", "type"];
+  const previousServiceType = valueAtPath(existing, serviceTypePath);
+  if (previousServiceType.found) {
+    merged = updatePath(
+      merged,
+      serviceTypePath,
+      0,
+      true,
+      previousServiceType.value,
+    );
+  }
   // This group owns the offsets of writes awaiting delivery. Regenerating
   // the default over an operator's group would restart from different offsets.
   const groupPath = ["vector", "customConfig", "sources", "kafka", "group_id"];
@@ -3511,6 +3532,31 @@ export function buildConfigureValues(
   return buildDeployValues(existing, config, { ...options, secretMode: "k8s" });
 }
 
+// An EKS cluster can run a different Kubernetes minor from the CloudFormation
+// default. Older charts mirror one tag only and keep their original behavior.
+export async function selectAutoscalerImage(
+  values: Record<string, unknown>,
+  images: ImageCatalog,
+  readVersion = getKubernetesServerVersion,
+): Promise<void> {
+  const autoscaler = values["cluster-autoscaler"];
+  if (!isRecord(autoscaler) || !autoscaler.enabled || !isRecord(autoscaler.image)) return;
+  const repository = images.image("cluster-autoscaler").repository;
+  const choices = images.entries().filter(
+    (entry) => entry.name === "cluster-autoscaler" || entry.target === repository,
+  );
+  if (choices.length < 2) return;
+  const server = await readVersion();
+  const minor = server.match(/^v?(\d+\.\d+)\./)?.[1];
+  const match = minor && choices.find(({ tag }) => tag.startsWith(`${minor}.`));
+  if (!match) {
+    throw new Error(
+      `This chart has no cluster-autoscaler image for Kubernetes ${server}. Choose a chart that supports this cluster's minor version.`,
+    );
+  }
+  autoscaler.image.tag = match.tag;
+}
+
 /**
  * Generates and saves values for a deploy while preserving existing
  * values.yaml edits (manual or via `rulebricks configure`); see
@@ -3529,6 +3575,7 @@ export async function generateHelmValuesPreservingEdits(
     images,
     dbSslRootCert,
   });
+  await selectAutoscalerImage(values, images);
   // Last-line guardrail: never write/deploy values the chart would reject.
   assertValidHelmValues(values);
   await saveHelmValues(config.name, values);
@@ -3564,7 +3611,10 @@ export async function updateHelmValuesForTLS(
 
   try {
     const content = await fs.readFile(valuesPath, "utf8");
-    const values = YAML.parse(content) as Record<string, unknown>;
+    const values = updateTraefikTls(
+      YAML.parse(content) as Record<string, unknown>,
+      tlsEnabled,
+    );
 
     // Bring-your-own certificates / external issuer: the TLS flip must never
     // re-enable the Let's Encrypt machinery - issuance is out of this
@@ -3599,20 +3649,6 @@ export async function updateHelmValuesForTLS(
         tlsEnabled && !certificatesProvided;
     }
 
-    // Update traefik TLS
-    if (values.traefik && typeof values.traefik === "object") {
-      const traefik = values.traefik as Record<string, unknown>;
-      if (traefik.ports && typeof traefik.ports === "object") {
-        const ports = traefik.ports as Record<string, unknown>;
-        if (ports.websecure && typeof ports.websecure === "object") {
-          const websecure = ports.websecure as Record<string, unknown>;
-          if (websecure.tls && typeof websecure.tls === "object") {
-            (websecure.tls as Record<string, unknown>).enabled = tlsEnabled;
-          }
-        }
-      }
-    }
-
     // Keep the supabase kong ingress on the right Traefik entrypoint. The
     // subchart doesn't emit router.entrypoints/tls itself, so on the TLS-toggle
     // path (not a full regen) HTTPS to supabase.<domain> would 404 without this.
@@ -3635,6 +3671,42 @@ export async function updateHelmValuesForTLS(
   } catch (error) {
     throw new Error(`Failed to update Helm values: ${error}`);
   }
+}
+
+// DNS may resume before the chart upgrade. Keep the old layout only when
+// that is the only layout present in the installed values.
+export function updateTraefikTls(
+  values: Record<string, unknown>,
+  enabled: boolean,
+): Record<string, unknown> {
+  const path = ["traefik", "ports", "websecure"];
+  const entrypoint = valueAtPath(values, path).value;
+  if (!isRecord(entrypoint)) return values;
+  if (isRecord(entrypoint.http) && isRecord(entrypoint.http.tls)) {
+    let updated = migrateTraefikTls(values);
+    const legacy = ["traefik", "service", "type"];
+    if (valueAtPath(updated, legacy).found) {
+      updated = updatePath(updated, legacy, 0, false, undefined);
+    }
+    return updatePath(updated, [...path, "http", "tls", "enabled"], 0, true, enabled);
+  }
+  return isRecord(entrypoint.tls)
+    ? updatePath(values, [...path, "tls", "enabled"], 0, true, enabled)
+    : values;
+}
+
+// Traefik 41+ rejects ports.websecure.tls. Preserve custom TLS options,
+// giving the newer layout priority if the saved file contains both.
+function migrateTraefikTls(values: Record<string, unknown>): Record<string, unknown> {
+  const path = ["traefik", "ports", "websecure"];
+  const entrypoint = valueAtPath(values, path).value;
+  if (!isRecord(entrypoint) || !("tls" in entrypoint)) return values;
+
+  const { tls, ...rest } = entrypoint;
+  if (isRecord(tls)) {
+    rest.http = deepMerge({ tls }, isRecord(rest.http) ? rest.http : {});
+  }
+  return updatePath(values, path, 0, true, rest);
 }
 
 /**
@@ -3680,6 +3752,8 @@ const CLI_OWNED_EXCLUSIVE_PATHS: readonly HelmValuePath[] = [
   ["global", "sso"],
   ["global", "tracing"],
   ["traefik", "tracing"],
+  // Traefik 41 ignores service.type; Traefik 43 rejects it in its schema.
+  ["traefik", "service", "type"],
 
   // Retired retention controls must not survive an edit-preserving upgrade.
   // Decision logs have no table TTL; ClickStack uses its fixed upstream TTL.

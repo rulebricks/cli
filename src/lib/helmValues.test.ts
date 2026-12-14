@@ -9,6 +9,8 @@ import {
   resolveExternalDbSslRootCert,
   resolveProductVersion,
   signSupabaseJwt,
+  selectAutoscalerImage,
+  updateTraefikTls,
 } from "./helmValues.js";
 import { AZURE_POSTGRES_CA_BUNDLE } from "./azurePostgresCa.js";
 import {
@@ -302,7 +304,69 @@ test("manual in-flight Prometheus opt-in survives value regeneration", () => {
   );
 });
 
-test("the wizard-facing ClickHouse size controls only the cache PVC", () => {
+test("Traefik regeneration drops the ignored legacy Service type and preserves spec overrides", () => {
+  const config = cloneFixture("aws-self-hosted-minimal");
+  const generated = buildHelmValues(config) as Record<string, any>;
+  assert.deepEqual(generated.traefik.service.spec, { type: "LoadBalancer" });
+
+  const existing = {
+    traefik: {
+      service: { type: "NodePort", annotations: { "example.com/foo": "bar" } },
+    },
+  };
+  const migrated = buildDeployValues(existing, config) as Record<string, any>;
+  assert.deepEqual(migrated.traefik.service, {
+    spec: { type: "LoadBalancer" },
+    annotations: { "example.com/foo": "bar" },
+  });
+  assert.equal(existing.traefik.service.type, "NodePort");
+
+  migrated.traefik.service.spec.type = "NodePort";
+  const regenerated = buildDeployValues(migrated, config) as Record<string, any>;
+  assert.deepEqual(regenerated.traefik.service, migrated.traefik.service);
+});
+
+test("DNS resume toggles Traefik TLS in the installed layout", () => {
+  const tls = { enabled: false, options: "custom@file" };
+  const old = { traefik: { ports: { websecure: { tls } } } };
+  assert.deepEqual(updateTraefikTls(old, true), {
+    traefik: { ports: { websecure: { tls: { ...tls, enabled: true } } } },
+  });
+  const mixed = {
+    traefik: {
+      ports: { websecure: { tls, http: { tls: { enabled: false } } } },
+      service: { type: "LoadBalancer", spec: { type: "NodePort" } },
+    },
+  };
+  const current = updateTraefikTls(mixed, true);
+  assert.deepEqual(current, {
+    traefik: {
+      ports: { websecure: { http: { tls: { ...tls, enabled: true } } } },
+      service: { spec: { type: "NodePort" } },
+    },
+  });
+  assert.equal(tls.enabled, false);
+  assert.deepEqual(updateTraefikTls(current, true), current);
+});
+
+test("an older Traefik entrypoint retains custom TLS options across regeneration", () => {
+  const config = cloneFixture("aws-self-hosted-minimal");
+  const websecure = {
+    tls: { enabled: false, options: "custom@file", certResolver: "legacy" },
+    http: { tls: { certResolver: "active" } },
+  };
+  const saved = { traefik: { ports: { websecure } } };
+  const updated = buildDeployValues(saved, config, { tlsEnabled: true });
+  const ports = (updated.traefik as Record<string, any>).ports;
+  assert.equal("tls" in ports.websecure, false);
+  assert.deepEqual(ports.websecure.http.tls, {
+    enabled: true, options: "custom@file", certResolver: "active",
+  });
+  assert.equal(websecure.tls.enabled, false);
+  assert.deepEqual(buildDeployValues(updated, config, { tlsEnabled: true }), updated);
+});
+
+test("a legacy ClickHouse cache override never resizes the data PVC", () => {
   const config = cloneFixture("aws-self-hosted-minimal");
   config.clickhouse = { cache: { size: "250Gi" } };
 
@@ -312,7 +376,7 @@ test("the wizard-facing ClickHouse size controls only the cache PVC", () => {
   assert.equal(values.clickhouse.cache.size, "250Gi");
 });
 
-test("ClickHouse metadata and cache PVC sizes remain independent", () => {
+test("ClickHouse data size stays independent of the legacy cache size", () => {
   const config = cloneFixture("aws-self-hosted-minimal");
   config.features.observability = {
     clickstack: {
@@ -1966,20 +2030,17 @@ test("Grafana dashboard references only classified metric families", (t) => {
     path.resolve(process.cwd(), "../private/helm"),
     path.resolve(process.cwd(), "../helm"),
   ].filter(Boolean) as string[];
-  const chartDir = candidates.find((candidate) =>
-    fs.existsSync(path.join(candidate, "dashboards", "rulebricks-overview.json")),
-  );
-
-  if (!chartDir) {
+  const dashboardPath = candidates
+    .flatMap((candidate) => [
+      path.join(candidate, "examples", "dashboards", "rulebricks-overview.json"),
+      path.join(candidate, "dashboards", "rulebricks-overview.json"),
+    ])
+    .find((file) => fs.existsSync(file));
+  if (!dashboardPath) {
     t.skip("Helm chart dashboard not available in this checkout");
     return;
   }
 
-  const dashboardPath = path.join(
-    chartDir,
-    "dashboards",
-    "rulebricks-overview.json",
-  );
   const dashboard = JSON.parse(fs.readFileSync(dashboardPath, "utf8")) as {
     panels?: Array<{
       targets?: Array<{ expr?: string }>;
@@ -1994,15 +2055,15 @@ test("Grafana dashboard references only classified metric families", (t) => {
   const knownFamilies = [
     // Rulebricks-owned metrics from app/HPS/worker code.
     /^rulebricks_app_(http_requests_total|http_request_duration_seconds_(bucket|sum|count)|http_rejections_total|frontend_errors_total|redis_operations_total|redis_operation_duration_seconds_(bucket|sum|count)|nodejs_.*)$/,
-    /^rulebricks_hps_(http_requests_total|http_request_duration_seconds_(bucket|sum|count)|rejections_total|kafka_request_duration_seconds_(bucket|sum|count)|kafka_errors_total|bulk_items_total|decision_log_failures_total|decision_logs_total|decision_log_bytes_total|chunks_per_request_(bucket|sum|count)|chunk_failures_total|chunk_processing_ms_(bucket|sum|count)|chunk_cost_ms_per_item|chunk_cost_ms_per_byte|cache_items|cache_max_entries|cache_requests_total|redis_cache_operations_total|redis_cache_operation_duration_seconds_(bucket|sum|count)|nodejs_.*)$/,
-    /^rulebricks_worker_(messages_total|processing_duration_seconds_(bucket|sum|count)|redis_cache_operations_total|redis_cache_operation_duration_seconds_(bucket|sum|count)|nodejs_.*)$/,
+    /^rulebricks_hps_(http_requests_total|http_requests_in_flight|http_request_duration_seconds_(bucket|sum|count)|rejections_total|kafka_request_duration_seconds_(bucket|sum|count)|kafka_errors_total|bulk_items_total|decision_log_failures_total|decision_logs_total|decision_log_bytes_total|chunks_per_request_(bucket|sum|count)|chunk_failures_total|chunk_processing_ms_(bucket|sum|count)|chunk_cost_ms_per_item|chunk_cost_ms_per_byte|cache_items|cache_max_entries|cache_requests_total|redis_cache_operations_total|redis_cache_operation_duration_seconds_(bucket|sum|count)|nodejs_.*)$/,
+    /^rulebricks_worker_(consumer_up|messages_total|processing_duration_seconds_(bucket|sum|count)|redis_cache_operations_total|redis_cache_operation_duration_seconds_(bucket|sum|count)|nodejs_.*)$/,
     // kube-prometheus-stack / cAdvisor / node-exporter families.
     /^container_(cpu_usage_seconds_total|memory_working_set_bytes|oom_events_total|cpu_cfs_throttled_periods_total|cpu_cfs_periods_total)$/,
     /^kube_(pod_container_status_restarts_total|pod_status_phase|pod_status_unschedulable|deployment_.*|horizontalpodautoscaler_.*)$/,
     /^kubelet_volume_stats_(used_bytes|capacity_bytes)$/,
     /^node_(cpu_seconds_total|memory_MemAvailable_bytes|memory_MemTotal_bytes|filesystem_avail_bytes|filesystem_size_bytes)$/,
     // Optional exporter families.
-    /^redis_(commands_processed_total|connected_clients|memory_used_bytes|memory_max_bytes|keyspace_hits_total|keyspace_misses_total|evicted_keys_total)$/,
+    /^redis_(up|commands_processed_total|connected_clients|memory_used_bytes|memory_max_bytes|keyspace_hits_total|keyspace_misses_total|evicted_keys_total)$/,
     /^kafka_(consumergroup_lag|log_log_size|network_requestchannel_requestqueuesize_value|network_requestchannel_responsequeuesize_value|server_brokertopicmetrics_total_failedproducerequestspersec_count|server_brokertopicmetrics_total_failedfetchrequestspersec_count)$/,
     /^traefik_(service_requests_total|service_request_duration_seconds_bucket)$/,
     /^ClickHouse(Metrics_Query|Metrics_MemoryTracking|ProfileEvents_Query)$/,
@@ -2729,6 +2790,34 @@ test("imageRegistry override rewrites every image host to the custom registry", 
     !dump.includes('"docker.io/rulebricks'),
     "no full docker.io/rulebricks path refs remain when overridden",
   );
+});
+
+test("AWS deploys match the cluster minor without changing the registry", async () => {
+  const catalog = bundledImageCatalog();
+  const aws = cloneFixture("aws-self-hosted-minimal");
+  aws.imageRegistry = "mirror.example.com";
+  const values = buildHelmValues(aws) as Record<string, any>;
+  for (const minor of ["1.34", "1.35", "1.36"]) {
+    await selectAutoscalerImage(values, catalog, async () => `v${minor}.8-eks-123`);
+    const image = values["cluster-autoscaler"].image;
+    assert.equal(image.repository, "mirror.example.com/rulebricks/cluster-autoscaler");
+    assert.ok(image.tag.startsWith(`${minor}.`));
+  }
+  await assert.rejects(
+    selectAutoscalerImage(values, catalog, async () => "v1.99.0"),
+    /no cluster-autoscaler image/,
+  );
+  values["cluster-autoscaler"].enabled = false;
+  await selectAutoscalerImage(values, catalog, async () => assert.fail("disabled"));
+});
+
+test("an AWS upgrade keeps autoscaling disabled until deploy checks identity", () => {
+  const aws = cloneFixture("aws-self-hosted-minimal");
+  const saved = buildHelmValues(aws, { clusterAutoscalerIdentityMissing: true });
+  const updated = buildDeployValues(saved, aws);
+  assert.deepEqual(updated["cluster-autoscaler"], { enabled: false });
+  const verified = buildDeployValues(updated, aws, { clusterAutoscalerIdentityMissing: false });
+  assert.deepEqual(verified["cluster-autoscaler"], buildHelmValues(aws)["cluster-autoscaler"]);
 });
 
 test("cluster-autoscaler enabled on AWS with cluster name + region, disabled elsewhere", () => {

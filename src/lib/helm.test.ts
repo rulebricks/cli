@@ -8,6 +8,11 @@ import {
   parseGitHubReleases,
   waitFlagForHelmVersion,
 } from "./helm.js";
+import {
+  chartDefinitions,
+  clickHouseStorageGeneration,
+  schemaUpdates,
+} from "./chartSchemas.js";
 import { deriveTlsEnabled } from "./helmValues.js";
 
 test("parses GitHub releases into chart versions, newest first", () => {
@@ -176,4 +181,123 @@ test("adds force-conflicts only to an explicitly forced upgrade retry", () => {
     forced.filter((arg) => arg === "--force-conflicts").length,
     1,
   );
+});
+
+function staticDefinitions(description: string) {
+  return chartDefinitions(`---
+# Source: stack/crds/keda.yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: scaledjobs.keda.sh
+spec:
+  group: keda.sh
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: ${description}
+---
+kind: CustomResourceDefinition
+metadata: {name: scaledobjects.keda.sh}
+spec: {group: keda.sh, versions: []}
+---
+# Source: stack/charts/traefik/crds/definitions.yaml
+kind: CustomResourceDefinition
+metadata: {name: middlewares.traefik.io}
+spec: {group: traefik.io, versions: []}
+---
+# Source: stack/templates/another.yaml
+kind: CustomResourceDefinition
+metadata: {name: templated.keda.sh}
+spec: {group: keda.sh, versions: []}
+`);
+}
+
+function liveDefinition(description = "previous") {
+  const live = staticDefinitions(description).get("scaledjobs.keda.sh")!;
+  live.metadata.uid = "fixture";
+  live.metadata.resourceVersion = "123";
+  live.metadata.managedFields = [
+    { manager: "helm" },
+    { manager: "kube-apiserver", subresource: "status" },
+  ];
+  live.spec.conversion = { strategy: "None" };
+  return live;
+}
+
+test("upgrades only changed static schemas and skips completed updates on retry", () => {
+  const previous = staticDefinitions("previous");
+  const target = staticDefinitions("next");
+  assert.deepEqual([...target.keys()], [
+    "scaledjobs.keda.sh",
+    "scaledobjects.keda.sh",
+    "middlewares.traefik.io",
+  ]);
+  const live = liveDefinition();
+  const [change] = schemaUpdates(previous, target, [live]);
+  assert.deepEqual(change.metadata, { name: live.metadata.name, uid: "fixture", resourceVersion: "123" });
+  assert.deepEqual(change.spec.versions, target.get(live.metadata.name)!.spec.versions);
+  assert.deepEqual(live, liveDefinition());
+  assert.deepEqual(schemaUpdates(previous, target, [liveDefinition("next")]), []);
+});
+
+test("refuses to replace missing, customized or externally managed CRDs", () => {
+  const previous = staticDefinitions("previous");
+  const target = staticDefinitions("next");
+  const external = liveDefinition();
+  external.metadata.managedFields!.push({ manager: "other-operator" });
+  const owned = liveDefinition();
+  owned.metadata.annotations = { "meta.helm.sh/release-name": "another" };
+  const converted = liveDefinition("next");
+  converted.spec.conversion = { strategy: "Webhook" };
+  for (const installed of [[], [external], [owned], [converted], [liveDefinition("custom")]]) {
+    assert.throws(() => schemaUpdates(previous, target, installed), /scaledjobs.keda.sh/);
+  }
+  target.get("scaledjobs.keda.sh")!.spec.versions[0].name = "v2";
+  assert.throws(() => schemaUpdates(previous, target, [liveDefinition()]), /scaledjobs.keda.sh/);
+});
+
+test("detects the ClickHouse storage generation only in a persistent reset hook", () => {
+  const hook = `---
+# Source: stack/templates/clickhouse-reset-job.yaml
+kind: Job
+env:
+  - name: EXPECTED_GENERATION
+    value: "object-storage-v1"
+`;
+  assert.equal(clickHouseStorageGeneration(hook), "object-storage-v1");
+  assert.equal(
+    clickHouseStorageGeneration(hook.replace("object-storage-v1", "pvc-hot-store-v1")),
+    "pvc-hot-store-v1",
+  );
+  assert.equal(clickHouseStorageGeneration(hook.replace("reset", "other")), undefined);
+});
+
+test("cert-manager static certificates are checked and unknown customer schemas remain protected", () => {
+  const definitions = (description: string) =>
+    chartDefinitions(`---
+# Source: stack/crds/cert-manager.yaml
+kind: CustomResourceDefinition
+metadata: {name: certificates.cert-manager.io}
+spec:
+  group: cert-manager.io
+  versions: [{name: v1, storage: true, served: true, schema: {openAPIV3Schema: {type: object, description: ${description}}}}]
+`);
+  const previous = definitions("old");
+  const target = definitions("new");
+  const unknown = [...definitions("custom").values()][0];
+  Object.assign(unknown.metadata, {
+    uid: "fixture",
+    resourceVersion: "10",
+    managedFields: [{ manager: "helm" }],
+  });
+  assert.throws(
+    () => schemaUpdates(previous, target, [unknown]),
+    /certificates.cert-manager.io/,
+  );
+  assert.deepEqual(schemaUpdates(previous, previous, [unknown]), []);
 });

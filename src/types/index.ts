@@ -979,8 +979,8 @@ export const DeploymentConfigSchema = z.object({
     .optional(),
 
   // ClickHouse decision-log mode. ClickStack always requires persistence.
-  // Persistent mode keeps native MergeTree objects in shared object storage
-  // with separate metadata and cache PVCs; stateless mode queries the raw archive.
+  // Persistent mode stores recent logs on the data PVC. Keep cache.size for
+  // compatibility with charts before 0.3.94. Stateless mode queries the archive.
   clickhouse: z
     .object({
       persistence: z

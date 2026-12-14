@@ -24,6 +24,7 @@ import {
   upgradeChart,
   dryRunUpgrade,
   getInstalledChartVersion,
+  getDeployedChartVersion,
   isHelmSsaConflict,
 } from "../lib/helm.js";
 import {
@@ -31,7 +32,9 @@ import {
   generateHelmValuesPreservingEdits,
 } from "../lib/helmValues.js";
 import { resolveImageCatalog } from "../lib/imageCatalog.js";
+import { applyChartSchemas, previewChartUpgrade } from "../lib/chartSchemas.js";
 import {
+  compareVersions,
   formatDate,
   AppVersionInfo,
   getAppVersionInfo,
@@ -61,7 +64,7 @@ import {
   shouldMirrorToAcr,
 } from "../lib/cloudCli.js";
 import { ensureNamespace, applyDeploymentSecrets } from "../lib/secrets.js";
-import { setupExternalSecrets } from "../lib/eso.js";
+import { ensureEsoOperator, setupExternalSecrets } from "../lib/eso.js";
 import { secretModeForConfig } from "../lib/deploySequence.js";
 import { runUpgradeReconciliation } from "../lib/upgradeReconciliation.js";
 
@@ -180,7 +183,11 @@ function UpgradeCommandInner({
   const [selectedChart, setSelectedChart] = useState<ChartVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dryRunOutput, setDryRunOutput] = useState<string | null>(null);
-  const [rolledBack, setRolledBack] = useState(false);
+  const [preview, setPreview] = useState<
+    Awaited<ReturnType<typeof previewChartUpgrade>> & { operatorMessage?: string }
+  >({ schemas: [] });
+  const { schemas: schemaChanges, storageWarning } = preview;
+  const [helmAttempted, setHelmAttempted] = useState(false);
   const [ssaConflictError, setSsaConflictError] = useState<string | null>(null);
   const [secretsWarning, setSecretsWarning] = useState<string | null>(null);
   const [deployedHpsVersion, setDeployedHpsVersion] = useState<string | null>(
@@ -333,7 +340,18 @@ function UpgradeCommandInner({
           return { configContent, valuesContent };
         },
         prepareArtifacts: async (targetConfig) => {
+          if (changingChart && !dryRunMode && !retryWithForceConflicts) {
+            const liveVersion = await getDeployedChartVersion(releaseName, namespace);
+            if (!liveVersion || liveVersion !== installedChartVersion) {
+              throw new Error("The deployed chart changed after preview. Retry the upgrade.");
+            }
+          }
           images = await resolveImageCatalog(chart.version);
+          if (changingChart && images.source === "bundled") {
+            throw new Error(
+              `Cannot verify image versions for chart ${chart.version}. Check registry access and retry the upgrade.`,
+            );
+          }
 
           if (changingChart && shouldMirrorToAcr(targetConfig)) {
             const registry = targetConfig.imageRegistry!;
@@ -353,6 +371,14 @@ function UpgradeCommandInner({
           if (dryRunMode) {
             // A full-mirror dry-run renders from the selected chart copy but
             // intentionally does not mirror the target app release.
+            // The schema comparison needs the prior chart too, including
+            // releases installed before full ACR mirroring was introduced.
+            if (
+              changingChart && installedChartVersion &&
+              compareVersions(chart.version, installedChartVersion) > 0
+            ) {
+              await ensureMirroredChart(targetConfig, installedChartVersion);
+            }
             await ensureMirroredChart(targetConfig, chart.version);
           } else {
             await mirrorReleaseArtifactsIfNeeded(
@@ -379,6 +405,7 @@ function UpgradeCommandInner({
         },
         setupExternalSecrets: async (targetConfig) => {
           const { seeded } = await setupExternalSecrets(targetConfig, {
+            images: images ?? (await resolveImageCatalog(chart.version)),
             overwriteSecrets: false,
           });
           const warnings: string[] = [];
@@ -396,14 +423,37 @@ function UpgradeCommandInner({
         },
         runHelm: async (targetConfig) => {
           if (dryRunMode) {
-            return dryRunUpgrade(name, {
+            const target = {
               releaseName,
               namespace,
               version: chart.version,
               chartRef: chartOciRef(targetConfig),
+            };
+            const rendered = await dryRunUpgrade(name, target);
+            const operator = secretModeForConfig(targetConfig) === "eso"
+              ? await ensureEsoOperator(targetConfig, images ?? (await resolveImageCatalog(chart.version)), true)
+              : undefined;
+            if (!changingChart) return [operator?.message, rendered].filter(Boolean).join("\n");
+            const plan = await previewChartUpgrade({
+              ...target,
+              valuesPath: getHelmValuesPath(name),
             });
+            setPreview({ ...plan, operatorMessage: operator?.message });
+            return [
+              operator?.message,
+              plan.storageWarning,
+              plan.schemas.length
+                ? `${plan.schemas.length} cluster-wide resource schemas will be updated before Helm and retained on rollback.`
+                : undefined,
+              rendered,
+            ].filter(Boolean).join("\n");
           }
 
+          // The preview captured exact resource versions. A Helm conflict
+          // retry follows a successful schema update and must not replay it.
+          if (changingChart && !retryWithForceConflicts) {
+            await applyChartSchemas(schemaChanges, false);
+          }
           onHelmStart?.();
           await upgradeChart(name, {
             releaseName,
@@ -545,7 +595,7 @@ function UpgradeCommandInner({
       setStep("complete");
       setTimeout(() => exit(), 5000);
     } catch (err) {
-      if (!retryWithForceConflicts && isHelmSsaConflict(err)) {
+      if (helmStarted && !retryWithForceConflicts && isHelmSsaConflict(err)) {
         if (forceConflicts) {
           await performUpgrade(true);
           return;
@@ -563,7 +613,7 @@ function UpgradeCommandInner({
         setStep("error");
         return;
       }
-      if (helmStarted) setRolledBack(true);
+      if (helmStarted) setHelmAttempted(true);
       setError(err instanceof Error ? err.message : "Upgrade failed");
       setStep("error");
     }
@@ -600,7 +650,8 @@ function UpgradeCommandInner({
 
   useInput((_input, key) => {
     if (step === "confirm") {
-      if (key.return) {
+      const acceptReset = chartChanging && !!storageWarning;
+      if (acceptReset ? _input.toLowerCase() === "y" : key.return) {
         performUpgrade();
       } else if (key.escape) {
         if (targetChartVersion) {
@@ -650,15 +701,17 @@ function UpgradeCommandInner({
       <BorderBox title="Upgrade Failed">
         <Box flexDirection="column" marginY={1}>
           <Text color={colors.error}>✗ {error}</Text>
-          {rolledBack && (
+          {helmAttempted && (
             <Box marginTop={1} flexDirection="column">
               <Text color={colors.warning}>
-                The release was automatically rolled back and remains on chart{" "}
-                {installedChartVersion || "the previous version"}.
+                Helm was configured for automatic rollback. Verify the deployed
+                revision before retrying.
               </Text>
-              <Text color={colors.muted}>
-                Your deployment is still running the previous version.
-              </Text>
+              {schemaChanges.length > 0 && (
+                <Text color={colors.muted}>
+                  Cluster-wide schema updates persist across a Helm rollback.
+                </Text>
+              )}
             </Box>
           )}
         </Box>
@@ -796,10 +849,22 @@ function UpgradeCommandInner({
           </Text>
 
           {chartChanging && (
-            <Box marginTop={1}>
+            <Box marginTop={1} flexDirection="column">
               <Text color={colors.muted}>
                 Dry run passed. Infrastructure components may restart.
               </Text>
+              {preview.operatorMessage && (
+                <Text color={colors.warning}>{preview.operatorMessage}</Text>
+              )}
+              {storageWarning && (
+                <Text color={colors.warning}>{storageWarning}</Text>
+              )}
+              {schemaChanges.length > 0 && (
+                <Text color={colors.warning}>
+                  This updates {schemaChanges.length} cluster-wide resource schemas.
+                  {" "}Helm rollback keeps the updated schemas.
+                </Text>
+              )}
             </Box>
           )}
 
@@ -809,14 +874,16 @@ function UpgradeCommandInner({
             </Text>
             <Text color={colors.muted}>
               {chartChanging
-                ? "If the upgrade fails, Helm automatically rolls back to the current chart version."
+                ? "Helm will attempt to roll back the release if the upgrade fails."
                 : "Pods will be restarted and there may be brief downtime."}
             </Text>
           </Box>
 
           <Box marginTop={1}>
             <Text color={colors.success} bold>
-              Press Enter to continue, Esc to go back
+              {chartChanging && storageWarning
+                ? "Press Y to accept the ClickHouse reset risk, Esc to go back"
+                : "Press Enter to continue, Esc to go back"}
             </Text>
           </Box>
         </Box>

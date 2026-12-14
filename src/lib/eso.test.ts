@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  planEsoOperator,
   esoSecretEntries,
   buildEsoManifests,
   defaultSecretsPrefix,
@@ -20,6 +21,7 @@ import {
 import { deploymentSecretNames } from "./helmValues.js";
 import { secretModeForConfig } from "./deploySequence.js";
 import { buildConfigMatrix } from "./configFixtures.js";
+import { ImageCatalog } from "./imageCatalog.js";
 import { DeploymentConfig } from "../types/index.js";
 
 function fixture(name: string): DeploymentConfig {
@@ -508,4 +510,101 @@ test("legacy pruning requires deterministic names and known CLI keys", () => {
     ),
     false,
   );
+});
+
+const esoCatalog = new ImageCatalog(
+  [{ name: "external-secrets", tag: "2.15.0-debian13" }],
+  { source: "chart" },
+);
+const managedOperator = {
+  chart: "external-secrets-2.7.0",
+  status: "deployed",
+  values: {
+    installCRDs: true,
+    scopedRBAC: true,
+    processClusterExternalSecret: false,
+    processClusterStore: false,
+  },
+};
+
+test("an existing CLI operator upgrades all three containers from the selected manifest", () => {
+  const config = { name: "example" };
+  const plan = planEsoOperator(config, esoCatalog, managedOperator)!;
+  assert.equal(plan.version, "2.15.0");
+  assert.equal(
+    plan.values.global.repository,
+    "docker.io/rulebricks/external-secrets",
+  );
+  assert.deepEqual(plan.values.global.imagePullSecrets, [
+    { name: "rulebricks-example-regcred" },
+  ]);
+  for (const c of [
+    plan.values,
+    plan.values.webhook,
+    plan.values.certController,
+  ]) {
+    assert.equal(c.image.tag, "2.15.0-debian13");
+  }
+  const upgraded = {
+    ...managedOperator,
+    chart: "external-secrets-2.15.0",
+    values: plan.values,
+  };
+  assert.equal(planEsoOperator(config, esoCatalog, upgraded), undefined);
+  assert.ok(
+    planEsoOperator(config, esoCatalog, {
+      ...upgraded,
+      values: { ...plan.values, webhook: { image: { tag: "v2.7.0" } } },
+    }),
+  );
+});
+
+test("fresh and existing private registry installations use the manifest target and digest", () => {
+  const digest = "sha256:" + "a".repeat(64);
+  const catalog = new ImageCatalog(
+    [
+      {
+        name: "external-secrets",
+        tag: "2.16.1-debian13",
+        target: "test/eso",
+        digest,
+      },
+    ],
+    { source: "cache" },
+  );
+  for (const existing of [undefined, managedOperator]) {
+    const plan = planEsoOperator(
+      { name: "example", imageRegistry: "test.azurecr.io" },
+      catalog,
+      existing,
+    )!;
+    assert.equal(plan.version, "2.16.1");
+    assert.equal(plan.values.global.repository, "test.azurecr.io/test/eso");
+    assert.equal(plan.values.image.tag, "2.16.1-debian13@" + digest);
+    assert.equal(plan.pullSecret, undefined);
+  }
+});
+
+test("operator planning rejects unverified pins, ambiguous ownership, pending releases and downgrades", () => {
+  const config = { name: "demo" };
+  const candidate = (tag: string, source: "bundled" | "chart") =>
+    new ImageCatalog([{ name: "external-secrets", tag }], { source });
+  assert.throws(
+    () => planEsoOperator(config, candidate("latest", "chart")),
+    /verify/,
+  );
+  assert.throws(
+    () => planEsoOperator(config, candidate("2.15.0-debian13", "bundled")),
+    /verify/,
+  );
+  for (const override of [
+    { chart: "other-2.7.0" },
+    { chart: "external-secrets-2.17.0" },
+    { status: "pending-install" },
+    { values: { ...managedOperator.values, scopedRBAC: false } },
+  ]) {
+    assert.throws(() =>
+      planEsoOperator(config, esoCatalog, { ...managedOperator, ...override }),
+    );
+  }
 });

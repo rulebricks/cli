@@ -43,7 +43,7 @@ export function ObservabilityStep({
     state.clickStackEnabled ? "built-in" : "byo",
   );
   const [clickHouseStorage, setClickHouseStorage] = useState(
-    state.clickHouseStorageSize || DEFAULT_CLICKHOUSE_STORAGE_SIZE,
+    state.clickHouseMetadataStorageSize || DEFAULT_CLICKHOUSE_STORAGE_SIZE,
   );
 
   const hyperDxStorageGi = mode === "built-in" ? 10 : 0;
@@ -80,7 +80,7 @@ export function ObservabilityStep({
       render: (flow) => (
         <WizardSelect
           label="How should Rulebricks observability be set up?"
-          hint="Built-in ClickStack gives you logs, traces, mirrored metrics, and dashboards. Persistent ClickHouse stores native data in object storage and uses its PVC as a bounded local cache."
+          hint="Built-in ClickStack gives you logs, traces, mirrored metrics, and dashboards. ClickHouse stores recent decision logs and telemetry on a persistent volume. Raw decision logs are archived in object storage."
           items={MODE_OPTIONS}
           initialValue={mode}
           onSelect={(value) => {
@@ -101,8 +101,8 @@ export function ObservabilityStep({
       render: (flow) => (
         <Box flexDirection="column">
           <TextField
-            label="ClickHouse cache PVC size"
-            hint="Sets only the disposable native-object read cache. Stateful installs also keep a separate 100Gi catalog/metadata PVC; stateless installs create neither PVC."
+            label="ClickHouse data PVC size"
+            hint="For existing installs, keep the current volume size during upgrade. Resize the volume separately if needed."
             value={clickHouseStorage}
             onChange={setClickHouseStorage}
             placeholder={DEFAULT_CLICKHOUSE_STORAGE_SIZE}
@@ -110,7 +110,7 @@ export function ObservabilityStep({
               dispatch({
                 type: "SET_CLICKHOUSE_CONFIG",
                 config: {
-                  clickHouseStorageSize:
+                  clickHouseMetadataStorageSize:
                     clickHouseStorage.trim() ||
                     DEFAULT_CLICKHOUSE_STORAGE_SIZE,
                 },

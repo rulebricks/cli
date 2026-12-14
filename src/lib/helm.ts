@@ -298,7 +298,7 @@ export async function getInstalledChartVersion(
       return null;
     }
 
-    return releases[0].chart.split("-").pop() || null;
+    return chartVersionFromName(releases[0].chart) ?? null;
   } catch {
     return null;
   }
@@ -439,7 +439,11 @@ export function parseDeployedChartVersion(
   });
   if (!release || typeof release.chart !== "string") return undefined;
 
-  return release.chart.match(
+  return chartVersionFromName(release.chart);
+}
+
+function chartVersionFromName(chart: string): string | undefined {
+  return chart.match(
     /-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/,
   )?.[1];
 }
@@ -464,7 +468,7 @@ export async function getDeployedChartVersion(
         "list",
         "--namespace",
         namespace,
-        "--all",
+        "--deployed",
         "--filter",
         `^${escapedReleaseName}$`,
         "--output",
