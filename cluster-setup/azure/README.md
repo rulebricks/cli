@@ -58,6 +58,17 @@ az deployment group create \
   | tee rulebricks-outputs.json
 ```
 
+## AKS node OS updates
+
+`main.bicep` defaults to the AKS `NodeImage` channel for automatic node OS
+security and bug fixes. Use `enableMaintenanceWindow` to schedule rolling node
+updates during an off-peak window.
+
+For an existing cluster with automatic node OS updates disabled, set the AKS
+node OS upgrade channel to `NodeImage` and save the same value in the deployment
+parameters. Compare each pool's current image against the latest image available
+for that pool to verify that updates are applying. [AKS node OS updates](https://learn.microsoft.com/en-us/azure/aks/auto-upgrade-node-image)
+
 ## Prepare a linked deploy host
 
 Use a deploy host when the AKS API or Azure data-plane resources are reachable

@@ -90,13 +90,14 @@ param availabilityZones array = []
 ])
 param kubernetesUpgradeChannel string = 'none'
 
+@description('AKS node OS update channel. NodeImage automatically rolls out patched node images. Set None only when your platform team manages node OS patching separately.')
 @allowed([
   'None'
   'NodeImage'
   'SecurityPatch'
   'Unmanaged'
 ])
-param nodeOsUpgradeChannel string = 'None'
+param nodeOsUpgradeChannel string = 'NodeImage'
 
 param enableMaintenanceWindow bool = false
 
