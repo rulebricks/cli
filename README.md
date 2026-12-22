@@ -96,6 +96,7 @@ worker images together.
 | `rulebricks configure [name]` | Update a saved deployment configuration |
 | `rulebricks deploy [name]`  | Deploy to Kubernetes                     |
 | `rulebricks upgrade [name]` | Upgrade to a new version                 |
+| `rulebricks operations`  | One-time maintenance tasks                  |
 | `rulebricks destroy [name]` | Remove a deployment                      |
 | `rulebricks status [name]`  | Show deployment health                   |
 | `rulebricks logs [name]`    | Inspect services                         |

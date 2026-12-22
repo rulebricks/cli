@@ -53,10 +53,8 @@ function helmAvailable() {
   }
 }
 
-const VECTOR_IMAGE = "timberio/vector:0.55.0-distroless-libc";
-
 // How we can run `vector validate`: a local binary if present, else Docker with
-// the pinned image (so this works in CI/dev without a local install).
+// the same image selected by the supplied chart manifest.
 function vectorRunner() {
   try {
     run("vector", ["--version"]);
@@ -83,6 +81,9 @@ function runVectorValidate(mode, file) {
     KAFKA_SASL_USERNAME: "ci-validate",
     KAFKA_SASL_PASSWORD: "ci-validate",
     VECTOR_SELF_NODE_NAME: "ci-validate-node",
+    // Match generateVectorEnv for these trusted fixtures. Vector 0.57+
+    // otherwise treats the Kafka boolean placeholders as literal strings.
+    VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: "true",
   };
   if (mode === "local") {
     run("vector", ["validate", file], { env });
@@ -92,8 +93,9 @@ function runVectorValidate(mode, file) {
       "-e", "KAFKA_SASL_USERNAME=ci-validate",
       "-e", "KAFKA_SASL_PASSWORD=ci-validate",
       "-e", "VECTOR_SELF_NODE_NAME=ci-validate-node",
+      "-e", "VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true",
       "-v", `${file}:/c/vector.yaml:ro`,
-      VECTOR_IMAGE, "validate", "/c/vector.yaml",
+      imageCatalog.image("vector").ref, "validate", "/c/vector.yaml",
     ]);
   }
 }

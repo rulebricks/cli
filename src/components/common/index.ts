@@ -7,7 +7,7 @@ export {
   useStepLayout,
   useViewport,
 } from "./layout.js";
-export { DeploymentPicker } from "./DeploymentPicker.js";
+export { pickChoice } from "./ChoicePicker.js";
 export { Logo, LOGO_LINES } from "./Logo.js";
 export {
   CommandApprovalProvider,

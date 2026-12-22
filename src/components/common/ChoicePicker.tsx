@@ -1,40 +1,41 @@
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, Text, render, useInput } from "ink";
 import SelectInput from "ink-select-input";
 
-interface DeploymentPickerProps {
-  deployments: string[];
-  /** Verb phrase shown in the prompt, e.g. "deploy" or "view logs for". */
-  action?: string;
-  onSelect: (name: string) => void;
-  onCancel: () => void;
+type Choice = { label: string; value: string };
+
+export function pickChoice(title: string, items: Choice[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    const finish = (value: string | null) => {
+      clear();
+      unmount();
+      resolve(value);
+    };
+    const { clear, unmount } = render(<ChoicePicker title={title} items={items} onSelect={finish} />);
+  });
 }
 
-/**
- * Interactive deployment selector shown when a command is run without a
- * deployment name and more than one deployment exists. Kept standalone (no
- * ThemeProvider) so it can render before a command's own Ink tree mounts.
- */
-export function DeploymentPicker({
-  deployments,
-  action,
+function ChoicePicker({
+  title,
+  items,
   onSelect,
-  onCancel,
-}: DeploymentPickerProps) {
+}: {
+  title: string;
+  items: Choice[];
+  onSelect: (value: string | null) => void;
+}) {
   useInput((input, key) => {
     if (key.escape) {
-      onCancel();
+      onSelect(null);
     }
   });
 
   return (
     <Box flexDirection="column" marginY={1}>
-      <Text bold>
-        Select a deployment{action ? ` to ${action}` : ""}:
-      </Text>
+      <Text bold>{title}</Text>
       <Box marginTop={1} flexDirection="column">
         <SelectInput
-          items={deployments.map((d) => ({ label: d, value: d }))}
+          items={items}
           onSelect={(item) => onSelect(item.value)}
           limit={10}
           indicatorComponent={() => null}

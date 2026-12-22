@@ -58,6 +58,13 @@ az deployment group create \
   | tee rulebricks-outputs.json
 ```
 
+## AKS encryption at host
+
+Preview a [one-time pool migration](host-encryption.md) with
+`rulebricks operations aks-encrypt --dry-run`. The CLI discovers AKS clusters
+in the active subscription and lets you select a cluster if several match.
+Run this maintenance operation separately from deployment and upgrades.
+
 ## AKS node OS updates
 
 `main.bicep` defaults to the AKS `NodeImage` channel for automatic node OS

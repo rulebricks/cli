@@ -14,7 +14,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "valkey",
-      "tag": "9.2.2-debian13"
+      "tag": "9.2.2-alpine-r1"
     },
     {
       "name": "redis-exporter",
@@ -41,16 +41,12 @@ export const BUNDLED_IMAGE_MANIFEST: {
       "tag": "1.2.1-debian13"
     },
     {
-      "name": "kaniko-executor",
-      "tag": "1.1.0"
-    },
-    {
       "name": "buildah",
-      "tag": "1.3.1"
+      "tag": "1.4.0"
     },
     {
       "name": "maven-builder",
-      "tag": "1.3.1"
+      "tag": "1.3.1-r1"
     },
     {
       "name": "prometheus",
@@ -78,7 +74,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "k8s-sidecar",
-      "tag": "2.14.3-debian13"
+      "tag": "2.14.3-alpine"
     },
     {
       "name": "prometheus-operator",
@@ -168,7 +164,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "bats",
-      "tag": "1.14.0-debian13"
+      "tag": "1.14.0-alpine"
     },
     {
       "name": "curl",
@@ -184,26 +180,26 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "windows-exporter",
-      "tag": "0.31.7"
+      "tag": "0.31.9"
     },
     {
       "name": "postgres15",
-      "tag": "15-debian13",
+      "tag": "15.20-alpine",
       "target": "rulebricks/postgres"
     },
     {
       "name": "postgres16",
-      "tag": "16-debian13",
+      "tag": "16.16-alpine",
       "target": "rulebricks/postgres"
     },
     {
       "name": "postgres17",
-      "tag": "17.12-debian13",
+      "tag": "17.12-alpine",
       "target": "rulebricks/postgres"
     },
     {
       "name": "busybox",
-      "tag": "1.38.0-alpine"
+      "tag": "1.37.0-alpine3.24"
     },
     {
       "name": "pause",
@@ -211,16 +207,16 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "node24",
-      "tag": "24-alpine-r3",
+      "tag": "24-alpine-r4",
       "target": "rulebricks/node"
     },
     {
       "name": "filament-python",
-      "tag": "1.0.1"
+      "tag": "1.0.2"
     },
     {
       "name": "rclone",
-      "tag": "1.76.1"
+      "tag": "1.76.1-r1"
     },
     {
       "name": "kafka-proxy",
@@ -228,7 +224,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "valkey-admin",
-      "tag": "1.0.2-r1"
+      "tag": "1.4.0-r1"
     },
     {
       "name": "serverless-redis-http",
@@ -240,31 +236,31 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "hyperdx",
-      "tag": "2.33.0"
+      "tag": "2.48.0-r1"
     },
     {
       "name": "clickstack-otel-collector",
-      "tag": "2.33.0-r7"
+      "tag": "2.48.0-r1"
     },
     {
       "name": "ferretdb",
-      "tag": "2.7.0-r3"
+      "tag": "2.7.0-r4"
     },
     {
       "name": "postgres-documentdb",
-      "tag": "17-0.107.0-ferretdb-2.7.0-r2"
+      "tag": "17-0.107.0-ferretdb-2.7.0-r3"
     },
     {
       "name": "supabase-postgres",
-      "tag": "17.12.0.006"
+      "tag": "17.12.0.006-r1"
     },
     {
       "name": "supabase-studio",
-      "tag": "2026.12.07-sha-9140cc7-r1"
+      "tag": "2026.12.07-sha-9140cc7-r2"
     },
     {
       "name": "supabase-gotrue",
-      "tag": "v2.194.0-r3"
+      "tag": "v2.199.0-r1"
     },
     {
       "name": "supabase-postgrest",
@@ -272,11 +268,11 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "supabase-realtime",
-      "tag": "v2.121.3-r2"
+      "tag": "v2.121.3-r3"
     },
     {
       "name": "supabase-postgres-meta",
-      "tag": "v0.96.9-r1"
+      "tag": "v1.1.1-r1"
     },
     {
       "name": "supabase-kong",
@@ -284,7 +280,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "curljq",
-      "tag": "1.0.2"
+      "tag": "1.0.3"
     }
   ]
 };

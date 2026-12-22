@@ -22,6 +22,7 @@ import { CloneCommand } from "./commands/clone.js";
 import { OpenCommand } from "./commands/open.js";
 import { BenchmarkCommand } from "./commands/benchmark.js";
 import { BackupCommand } from "./commands/backup.js";
+import { aksEncryptCommand } from "./commands/aksEncrypt.js";
 import { RestoreCommand } from "./commands/restore.js";
 import {
   HostLinkCommand,
@@ -31,7 +32,7 @@ import { listDeployments, deploymentExists } from "./lib/config.js";
 import { importValuesFile } from "./lib/valuesImport.js";
 import { syncValuesFile } from "./lib/valuesSync.js";
 import { validateDeploymentName } from "./types/index.js";
-import { DeploymentPicker } from "./components/common/DeploymentPicker.js";
+import { pickChoice } from "./components/common/ChoicePicker.js";
 
 const require = createRequire(import.meta.url);
 const packageJson = require("../package.json") as { version: string };
@@ -400,6 +401,14 @@ program
     await waitUntilExit();
   });
 
+// One-time operations run explicitly, independently of deploy and upgrade.
+const operations = program
+  .command("operations")
+  .description("Run one-time infrastructure and maintenance tasks");
+
+operations.allowExcessArguments(false).action(() => operations.help());
+operations.addCommand(aksEncryptCommand(pickChoice));
+
 // Deploy host commands
 const hostCommand = program
   .command("host")
@@ -625,24 +634,10 @@ async function selectDeployment(action: string): Promise<string | null> {
     return deployments[0];
   }
 
-  const selection = await new Promise<string | null>((resolve) => {
-    const { unmount, clear } = render(
-      <DeploymentPicker
-        deployments={deployments}
-        action={action}
-        onSelect={(name) => {
-          clear();
-          unmount();
-          resolve(name);
-        }}
-        onCancel={() => {
-          clear();
-          unmount();
-          resolve(null);
-        }}
-      />,
-    );
-  });
+  const selection = await pickChoice(
+    `Select a deployment to ${action}`,
+    deployments.map((name) => ({ label: name, value: name })),
+  );
 
   if (selection === null) {
     // User cancelled the picker; not an error.
