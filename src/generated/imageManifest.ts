@@ -252,7 +252,7 @@ export const BUNDLED_IMAGE_MANIFEST: {
     },
     {
       "name": "supabase-postgres",
-      "tag": "17.12.0.006-r1"
+      "tag": "17.12.0.006-r2"
     },
     {
       "name": "supabase-studio",

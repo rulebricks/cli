@@ -154,7 +154,9 @@ export function buildDeploymentSecrets(
   }
   const redis = config.externalServices?.redis?.external;
   if (redis?.password) put("REDIS_PASSWORD", redis.password);
-  const kafkaSasl = config.externalServices?.kafka?.external?.sasl;
+  // An old external configuration can remain after switching to embedded Kafka.
+  const kafka = config.externalServices?.kafka;
+  const kafkaSasl = kafka?.mode === "external" ? kafka.external?.sasl : undefined;
   if (kafkaSasl?.username) put("KAFKA_SASL_USERNAME", kafkaSasl.username);
   if (kafkaSasl?.password) put("KAFKA_SASL_PASSWORD", kafkaSasl.password);
   if (Object.keys(app).length > 0) {

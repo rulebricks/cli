@@ -22,6 +22,7 @@ import { CloneCommand } from "./commands/clone.js";
 import { OpenCommand } from "./commands/open.js";
 import { BenchmarkCommand } from "./commands/benchmark.js";
 import { BackupCommand } from "./commands/backup.js";
+import { cleanupStaleConfigCommand } from "./commands/cleanupStaleConfig.js";
 import { aksEncryptCommand } from "./commands/aksEncrypt.js";
 import { RestoreCommand } from "./commands/restore.js";
 import {
@@ -408,6 +409,7 @@ const operations = program
 
 operations.allowExcessArguments(false).action(() => operations.help());
 operations.addCommand(aksEncryptCommand(pickChoice));
+operations.addCommand(cleanupStaleConfigCommand(selectDeployment));
 
 // Deploy host commands
 const hostCommand = program

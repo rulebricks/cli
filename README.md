@@ -112,6 +112,53 @@ when prompted to deploy them immediately; otherwise run
 `rulebricks deploy <name>` afterward. Runtime environment changes such as the
 administrator email do not reach existing pods until that deploy completes.
 
+### Cleaning up stale configuration
+
+Run the preview from the deployment host using its saved configuration and
+the kubeconfig for the installed release. The default is read-only.
+
+```bash
+rulebricks operations cleanup-stale-config <name> --dry-run
+rulebricks operations cleanup-stale-config <name> --apply --restart
+```
+
+Use `--context <context>` to select a different Kubernetes context. The CLI
+checks the configured cluster name, installed Helm revision, live workload
+references, ownership and current Secret data. The preview prints field
+names and affected deployments. It never tests a password against a provider.
+A scanner label, credential age or a difference from a local value is
+insufficient evidence of obsolescence.
+
+| Confirmed deployment state | Allowed cleanup |
+| --- | --- |
+| Active ACS API relay serving App and self-hosted Auth where applicable | Keep their required SMTP username and password keys present with empty values |
+| Embedded Kafka using the chart broker without external SASL | Remove the unused app Kafka SASL username and password |
+
+Direct SMTP, external brokers, custom mappings, unknown consumers
+and ambiguous ownership block the corresponding changes. **SSO settings are
+always excluded**, even when SSO is disabled. The command preserves SSO client
+IDs and secrets, JWT, Supabase service, database, relay and custom fields. It never deletes
+a Secret object. Deployment files, historical logs, provider versions and
+credentials at the issuer are outside this operation.
+
+The CLI can patch its own cluster Secrets and update dedicated Azure Key Vault
+JSON entries that match their ready External Secrets Operator (ESO) targets.
+Other providers and user-managed stores require review at the source. For Azure,
+sign in with access to get and set the affected vault entries. Verify they have
+no consumers outside this namespace. Pause concurrent writers and rotations.
+Key Vault creates a new version of the whole entry, preserving unrelated
+fields including SSO values. It has no atomic compare-and-set. The CLI
+rechecks the version before writing, preserves unrelated fields, requests an ESO
+refresh and verifies the result. Earlier versions remain available.
+
+With `--apply`, review the plan and type the confirmation. The CLI rechecks
+the plan after confirmation. Kubernetes changes use UID and resource-version
+preconditions. Changes across multiple Secrets are separate writes. If a write
+or rollout fails, check each target before retrying. With `--restart`, affected
+Deployments restart one at a time, which can interrupt active requests.
+Without it, use your normal rollout procedure to replace existing pods.
+An empty plan will not trigger restarts.
+
 ### Importing vocabulary at scale
 
 `rulebricks values import` streams a large (flat or nested) JSON dictionary into an instance's values API in idempotent chunks, with progress and throughput reporting:
